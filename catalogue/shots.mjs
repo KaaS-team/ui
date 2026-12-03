@@ -5,8 +5,10 @@
 // Glyphs rasterise differently from machine to machine, enough to change a few percent of a view, so the shot
 // leaves them out: text is drawn transparent and each run of text is underlined by a thick bar in its own colour.
 // Layout, backgrounds, borders and every colour token, text colours included, still land in the image.
-// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono, which ship on the CI runner and the cloud image, so
-// line breaks and text widths match: Geist and Inter are installed on some machines and not others.
+// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono, loaded from catalogue/fonts/ (DejaVu 2.37, see the LICENSE
+// there) rather than from the machine, so line breaks and text widths match on any machine: Geist and Inter are
+// installed on some machines and not others, and DejaVu is not installed on macOS. A face that fails to load fails
+// the view, and no system font stands in for a pinned one.
 // The decode and compare run in the browser canvas, so the check needs no image library.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,9 +24,17 @@ const CHANNEL = 2;
 // A view fails when more than RATIO of its pixels changed. Moving one colour token by 8 steps per channel changes
 // about 0.13% of a view; the cloud image and the CI runner differ by a few hundred pixels at most.
 const RATIO = 0.0002;
+// The pinned faces, under family names no machine installs, so a face can only come from these files. The catalogue
+// uses weights 400 to 700 and no italics; 500 resolves to the regular face and 600 to the bold one.
+const FONTS = [
+  { family: 'UI Shot Sans', weight: '400', file: 'DejaVuSans.ttf' },
+  { family: 'UI Shot Sans', weight: '700', file: 'DejaVuSans-Bold.ttf' },
+  { family: 'UI Shot Mono', weight: '400', file: 'DejaVuSansMono.ttf' },
+  { family: 'UI Shot Mono', weight: '700', file: 'DejaVuSansMono-Bold.ttf' },
+].map((f) => ({ ...f, data: readFileSync(new URL(`fonts/${f.file}`, import.meta.url)).toString('base64') }));
 const SHOT_STYLE = `:root {
-  --ui-font-sans: 'DejaVu Sans', sans-serif !important;
-  --ui-font-mono: 'DejaVu Sans Mono', monospace !important;
+  --ui-font-sans: 'UI Shot Sans', sans-serif !important;
+  --ui-font-mono: 'UI Shot Mono', monospace !important;
 }
 *, *::before, *::after, ::placeholder {
   -webkit-text-fill-color: transparent !important;
@@ -48,6 +58,13 @@ try {
     const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, colorScheme: v.colorScheme });
     await page.goto(url, { waitUntil: 'load' });
     await page.evaluate(barColours);
+    const unloaded = await page.evaluate(loadFonts, FONTS);
+    if (unloaded.length) {
+      failed++;
+      console.error(`${v.name}: pinned font(s) did not load from catalogue/fonts/: ${unloaded.join(', ')}`);
+      await page.close();
+      continue;
+    }
     await page.addStyleTag({ content: SHOT_STYLE });
     await page.evaluate(() => document.fonts.ready);
     // Checked in the pinned fonts too: DejaVu is wider than the product fonts, so it finds a label that barely fits.
@@ -96,6 +113,22 @@ try {
   server.stop();
 }
 process.exit(failed ? 1 : 0);
+
+// Runs in the page: adds each pinned face to document.fonts from its bytes and resolves to the files that failed.
+async function loadFonts(fonts) {
+  const failed = [];
+  for (const f of fonts) {
+    const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+    const face = new FontFace(f.family, bytes, { weight: f.weight, style: 'normal' });
+    try {
+      await face.load();
+      document.fonts.add(face);
+    } catch {
+      failed.push(f.file);
+    }
+  }
+  return failed;
+}
 
 // Runs in the page before SHOT_STYLE: pins each element's bar to its own text colour. The bar cannot use
 // currentColor, which resolves to the transparent text fill. Pseudo-elements and placeholders get a rule each.
