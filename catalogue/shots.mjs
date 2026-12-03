@@ -7,12 +7,13 @@
 // Layout, backgrounds, borders and every colour token, text colours included, still land in the image.
 // Fonts are pinned to DejaVu Sans and DejaVu Sans Mono from catalogue/fonts/ (DejaVu 2.37, see the LICENSE there)
 // rather than from the machine, so line breaks and text widths match: Geist and Inter are installed on some machines
-// and not others, and macOS has no DejaVu. On Linux, Chromium gets them through fontconfig, with catalogue/fonts/
-// added and any installed DejaVu rejected, so they take the same path, and the same hinting rules, as the installed
-// fonts the baselines were made with. Loaded as web fonts, they were hinted on the CI runner where the installed
+// and not others, and macOS has no DejaVu. On Linux, Chromium gets them through a fontconfig file that scans
+// catalogue/fonts/ alone, so they take the same path, and the same hinting rules, as the installed fonts the
+// baselines were made with. Loaded as web fonts, they were hinted on the CI runner where the installed
 // ones were not, which moved line breaks. Elsewhere they load as web fonts, and a face that fails to load fails the
 // view.
 // The decode and compare run in the browser canvas, so the check needs no image library.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,11 +56,12 @@ const SHOT_STYLE = `:root {
 const update = process.argv.includes('--update');
 if (update) mkdirSync(BASELINE, { recursive: true });
 const out = mkdtempSync(join(tmpdir(), 'ui-shots-'));
+const fonts = FONTCONFIG ? fontconfig(out) : null;
 const server = serve();
 let failed = 0;
 try {
   const url = await server.url;
-  const browser = await chromium.launch(FONTCONFIG ? { env: { ...process.env, FONTCONFIG_FILE: fontconfig(out) } } : {});
+  const browser = await chromium.launch(fonts ? { env: { ...process.env, FONTCONFIG_FILE: fonts } } : {});
   for (const v of views) {
     const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, colorScheme: v.colorScheme });
     await page.goto(url, { waitUntil: 'load' });
@@ -120,9 +122,10 @@ try {
 }
 process.exit(failed ? 1 : 0);
 
-// Writes a fontconfig file into dir that keeps the machine's configuration (FONTCONFIG_FILE, else the system one),
-// adds catalogue/fonts/ and rejects every other DejaVu Sans and DejaVu Sans Mono file, and returns its path. The
-// reject is by file name, since fontconfig lets an accepted file name override a rejected file name only.
+// Writes a fontconfig file into dir and returns its path. It keeps the machine's rules (/etc/fonts/conf.d, where
+// hinting and the per-family DejaVu settings live) but scans catalogue/fonts/ alone, so no installed font can stand
+// in for a pinned one. Then it asks fc-match which file each pinned face resolves to, and exits when one is not the
+// bundled file, so a machine whose fontconfig ignores the folder says so instead of failing every view on its height.
 function fontconfig(dir) {
   const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const conf = join(dir, 'fonts.conf');
@@ -131,15 +134,30 @@ function fontconfig(dir) {
     `<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
-  <include ignore_missing="yes">${xml(process.env.FONTCONFIG_FILE || '/etc/fonts/fonts.conf')}</include>
   <dir>${xml(FONT_DIR)}</dir>
-  <selectfont>
-    <acceptfont>${FONTS.map((f) => `<glob>${xml(join(FONT_DIR, f.file))}</glob>`).join('')}</acceptfont>
-    <rejectfont><glob>*/DejaVuSans*</glob></rejectfont>
-  </selectfont>
+  <cachedir>${xml(join(dir, 'fontconfig'))}</cachedir>
+  <include ignore_missing="yes">/etc/fonts/conf.d</include>
 </fontconfig>
 `,
   );
+  for (const f of FONTS) {
+    const want = join(FONT_DIR, f.file);
+    let got;
+    try {
+      const q = `${f.family}:weight=${f.weight === '700' ? 200 : 80}`;
+      got = execFileSync('fc-match', ['-f', '%{file}', q], { env: { ...process.env, FONTCONFIG_FILE: conf }, encoding: 'utf8' });
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        console.log('fontconfig: no fc-match, so the bundled fonts are not checked before the shots');
+        break;
+      }
+      throw e;
+    }
+    if (got !== want) {
+      console.error(`fontconfig: ${f.family} ${f.weight} resolves to ${got || 'nothing'}, not ${want}; config ${conf}`);
+      process.exit(1);
+    }
+  }
   return conf;
 }
 

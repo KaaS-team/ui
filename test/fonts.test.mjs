@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 // catalogue/shots.mjs pins the fonts so line breaks match the baselines. It once took the installed DejaVu families,
 // so on a machine without them (macOS) Chromium fell back to another font, every view changed height and
 // `just shots` failed with no change to the catalogue. The pinned faces now come from catalogue/fonts/: on Linux
-// through a fontconfig file that adds that folder and rejects installed DejaVu files, elsewhere as web fonts.
+// through a fontconfig file that scans that folder alone, elsewhere as web fonts.
 const shots = readFileSync('catalogue/shots.mjs', 'utf8');
 const style = shots.match(/const SHOT_STYLE = `([^`]*)`/)?.[1];
 const fonts = [...shots.matchAll(/\{ family: '([^']+)', weight: '(\d+)', file: '([^']+)' \}/g)].map((m) => ({
@@ -34,10 +34,12 @@ test('the shot style pins each font token to a family loaded from catalogue/font
       `${family} is not loaded from a regular and a bold file in catalogue/fonts/`,
     );
   }
-  // Linux: Chromium reads the fontconfig file shots.mjs writes, which adds catalogue/fonts/ and rejects the rest.
-  assert.match(shots, /FONTCONFIG_FILE: fontconfig\(/, 'Chromium is not launched with the bundled fontconfig file');
+  // Linux: Chromium reads the fontconfig file shots.mjs writes, which scans catalogue/fonts/ and no installed font.
+  assert.match(shots, /const fonts = FONTCONFIG \? fontconfig\(out\)/, 'shots.mjs does not write the bundled fontconfig file');
+  assert.match(shots, /FONTCONFIG_FILE: fonts \}/, 'Chromium is not launched with the bundled fontconfig file');
   assert.match(shots, /<dir>\$\{xml\(FONT_DIR\)\}<\/dir>/, 'the fontconfig file does not add catalogue/fonts/');
-  assert.match(shots, /<rejectfont><glob>\*\/DejaVuSans\*<\/glob><\/rejectfont>/, 'installed DejaVu files are not rejected');
+  assert.doesNotMatch(shots, /<dir>\/|<include[^>]*>\/etc\/fonts\/fonts\.conf/, 'the fontconfig file scans installed fonts too');
+  assert.match(shots, /fc-match/, 'the fontconfig file is not checked with fc-match before the shots');
   // Elsewhere: each face is added as a web font, and a face that fails to load fails the view.
   assert.match(shots, /await page\.evaluate\(loadFonts, FONTS\)/, 'the web font fallback is not loaded');
 });
