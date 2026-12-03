@@ -19,8 +19,9 @@
   align-items: center;
   justify-content: center;
   gap: var(--ui-space-2);
-  height: 32px;
-  padding: 0 var(--ui-space-3);
+  min-height: 32px;
+  max-width: 100%;
+  padding: var(--ui-space-1) var(--ui-space-3);
   border: 1px solid var(--_button-border);
   border-radius: var(--ui-radius-md);
   background: var(--_button-bg);
@@ -28,9 +29,11 @@
   font: inherit;
   font-size: var(--ui-type-sm);
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.25;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
+  /* A label longer than the column wraps instead of pushing the page sideways on a phone. */
+  overflow-wrap: anywhere;
   cursor: pointer;
   user-select: none;
   box-shadow: var(--ui-shadow-sm);
@@ -69,8 +72,8 @@
   filter: brightness(0.94);
 }
 .ui-button[data-size='sm'] {
-  height: 26px;
-  padding: 0 var(--ui-space-2);
+  min-height: 26px;
+  padding: 2px var(--ui-space-2);
   font-size: var(--ui-type-xs);
 }
 .ui-button:disabled,

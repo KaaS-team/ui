@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -137,5 +138,24 @@ func TestPackageExportsCSS(t *testing.T) {
 	}
 	if pkg.Exports["./css/*"] != "./css/*" {
 		t.Errorf("layer files are not exported: no ./css/* entry")
+	}
+}
+
+// The embedded catalogue holds only what Catalogue serves, so the gate's scripts and baseline PNGs stay out of
+// every binary that imports the module.
+func TestCatalogueEmbedsOnlyWhatItServes(t *testing.T) {
+	var got []string
+	err := fs.WalkDir(catalogueFiles, ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			got = append(got, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"catalogue/catalogue.css", "catalogue/page.tmpl"}
+	if !slices.Equal(got, want) {
+		t.Errorf("embedded %v, want %v", got, want)
 	}
 }

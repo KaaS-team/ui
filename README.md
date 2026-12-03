@@ -91,15 +91,16 @@ The QA dashboard takes the CSS only. Depend on the package from this repo and im
 
 ## Checks
 
-`just check` is the gate, and CI runs it on every push and pull request. It must end with zero errors and zero warnings.
+`just check` is the gate, and CI runs it on every push to main and every pull request. It must end with zero errors and zero warnings.
 
 | Step | What it checks |
 | --- | --- |
 | `fmt`, `vet`, `test` | Go formatting, vet, and the partials, catalogue and terminal theme tests |
 | `tokens` | `tokens.css` and `tokens.json` agree, dark groups are redefined, no raw colour outside `tokens.css`, contrast holds |
 | `prose` | house prose rules on every Markdown file |
-| `axe` | axe-core finds no violation on the catalogue, light and dark, 1280 and 390 wide |
-| `shots` | full-page screenshots of the catalogue in the same views match `catalogue/baseline/` |
+| `audit` | `.agents/repo.json` maps every tracked file to the checks it reaches, and the push hook matches the kit |
+| `axe` | axe-core finds no violation on the catalogue, light and dark, 1280 and 390 wide, and no view scrolls sideways |
+| `shots` | full-page screenshots of the catalogue in the same views match `catalogue/baseline/`, and no view scrolls sideways |
 
 Glyphs rasterise differently from machine to machine, so the screenshot step draws text transparent and marks each run of text with a solid bar in its own colour. Fonts are pinned to DejaVu so line breaks match. Layout and every colour token, text colours included, still land in the images. A change that moves pixels fails `shots` until the baselines are rewritten with `just shots-update`. Commit the new images with the change that moved them, so the review shows both. When it fails it prints a folder holding the actual image and a diff with changed pixels in red.
 
