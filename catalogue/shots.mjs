@@ -1,0 +1,173 @@
+// The screenshot check of /_ui/catalogue, run by `just shots` (part of `just check`). Each view (light and dark,
+// 1280 and 390) is shot full page and compared pixel by pixel with catalogue/baseline/<view>.png. A token change
+// shows up as changed pixels, so it fails here until the baselines are refreshed with `just shots-update`.
+//
+// Glyphs rasterise differently from machine to machine, enough to change a few percent of a view, so the shot
+// leaves them out: text is drawn transparent and each run of text is underlined by a thick bar in its own colour.
+// Layout, backgrounds, borders and every colour token, text colours included, still land in the image.
+// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono, which ship on the CI runner and the cloud image, so
+// line breaks and text widths match: Geist and Inter are installed on some machines and not others.
+// The decode and compare run in the browser canvas, so the check needs no image library.
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { serve, views } from './serve.mjs';
+
+const BASELINE = 'catalogue/baseline';
+// A pixel counts as changed when one channel moves by more than CHANNEL (of 255) from the baseline pixel at the
+// same place and from each of its eight neighbours. Browser builds place an edge a sub-pixel apart, which moves it
+// by one pixel at most; a colour change moves every pixel inside a shape, and a layout change moves edges further.
+const CHANNEL = 2;
+// A view fails when more than RATIO of its pixels changed. Moving one colour token by 8 steps per channel changes
+// about 0.13% of a view; the cloud image and the CI runner differ by a few hundred pixels at most.
+const RATIO = 0.0002;
+const SHOT_STYLE = `:root {
+  --ui-font-sans: 'DejaVu Sans', sans-serif !important;
+  --ui-font-mono: 'DejaVu Sans Mono', monospace !important;
+}
+*, *::before, *::after, ::placeholder {
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  text-decoration-line: underline !important;
+  text-decoration-style: solid !important;
+  text-decoration-thickness: 6px !important;
+  text-underline-offset: -8px !important;
+  text-decoration-skip-ink: none !important;
+}`;
+
+const update = process.argv.includes('--update');
+if (update) mkdirSync(BASELINE, { recursive: true });
+const out = mkdtempSync(join(tmpdir(), 'ui-shots-'));
+const server = serve();
+let failed = 0;
+try {
+  const url = await server.url;
+  const browser = await chromium.launch();
+  for (const v of views) {
+    const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, colorScheme: v.colorScheme });
+    await page.goto(url, { waitUntil: 'load' });
+    await page.evaluate(barColours);
+    await page.addStyleTag({ content: SHOT_STYLE });
+    await page.evaluate(() => document.fonts.ready);
+    const shot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+    const base = join(BASELINE, `${v.name}.png`);
+    if (update) {
+      writeFileSync(base, shot);
+      console.log(`${v.name}: wrote ${base}`);
+    } else if (!existsSync(base)) {
+      failed++;
+      console.error(`${v.name}: no baseline at ${base}; run \`just shots-update\``);
+    } else {
+      const r = await page.evaluate(compare, {
+        a: readFileSync(base).toString('base64'),
+        b: shot.toString('base64'),
+        channel: CHANNEL,
+      });
+      const ratio = r.total ? r.changed / r.total : 1;
+      if (r.size || ratio > RATIO) {
+        failed++;
+        const actual = join(out, `${v.name}.png`);
+        writeFileSync(actual, shot);
+        if (r.diff) writeFileSync(join(out, `${v.name}-diff.png`), Buffer.from(r.diff, 'base64'));
+        const why = r.size || `${r.changed} of ${r.total} pixels changed (${(ratio * 100).toFixed(3)}%)`;
+        console.error(`${v.name}: differs from ${base}: ${why}; actual and diff in ${out}`);
+        for (const b of r.bands ?? []) {
+          console.error(`  y ${b.y0}-${b.y1}, x ${b.x0}-${b.x1}: ${b.n} pixel(s)`);
+        }
+      } else {
+        console.log(`${v.name}: matches ${base} (${r.changed} pixel(s) changed, within tolerance)`);
+      }
+    }
+    await page.close();
+  }
+  await browser.close();
+} finally {
+  server.stop();
+}
+process.exit(failed ? 1 : 0);
+
+// Runs in the page before SHOT_STYLE: pins each element's bar to its own text colour. The bar cannot use
+// currentColor, which resolves to the transparent text fill. Pseudo-elements and placeholders get a rule each.
+function barColours() {
+  const rules = [];
+  document.querySelectorAll('*').forEach((el, i) => {
+    el.style.setProperty('text-decoration-color', getComputedStyle(el).color, 'important');
+    for (const pseudo of ['::before', '::after', '::placeholder', '::marker']) {
+      const cs = getComputedStyle(el, pseudo);
+      if (pseudo !== '::placeholder' && pseudo !== '::marker' && cs.content === 'none') continue;
+      el.dataset.shot = i;
+      rules.push(`[data-shot="${i}"]${pseudo} { text-decoration-color: ${cs.color} !important; }`);
+    }
+  });
+  const style = document.createElement('style');
+  style.textContent = rules.join('\n');
+  document.head.append(style);
+}
+
+// Runs in the page: decodes both PNGs, counts changed pixels, and paints them red over a faded copy of the baseline.
+async function compare({ a, b, channel }) {
+  const load = async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = new OffscreenCanvas(img.width, img.height);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, img.width, img.height);
+  };
+  const [x, y] = await Promise.all([load(a), load(b)]);
+  if (x.width !== y.width || x.height !== y.height) {
+    return { size: `size ${y.width}x${y.height}, baseline ${x.width}x${x.height}`, changed: 0, total: 0 };
+  }
+  // True when the shot's pixel at i is within `channel` of the baseline pixel there or of one beside it.
+  const near = (i, px, py) => {
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = py + dy;
+      if (ny < 0 || ny >= x.height) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = px + dx;
+        if (nx < 0 || nx >= x.width) continue;
+        const j = (ny * x.width + nx) * 4;
+        if (
+          Math.abs(x.data[j] - y.data[i]) <= channel &&
+          Math.abs(x.data[j + 1] - y.data[i + 1]) <= channel &&
+          Math.abs(x.data[j + 2] - y.data[i + 2]) <= channel
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const diff = new ImageData(x.width, x.height);
+  let changed = 0;
+  // Changed rows grouped into bands (a gap of 8 clean rows ends one), so a failure says where to look.
+  const bands = [];
+  let band = null;
+  for (let i = 0; i < x.data.length; i += 4) {
+    const px = (i / 4) % x.width;
+    const py = Math.floor(i / 4 / x.width);
+    if (!near(i, px, py)) {
+      changed++;
+      if (!band || py - band.y1 > 8) bands.push((band = { y0: py, y1: py, x0: px, x1: px, n: 0 }));
+      band.y1 = py;
+      band.x0 = Math.min(band.x0, px);
+      band.x1 = Math.max(band.x1, px);
+      band.n++;
+      diff.data.set([255, 0, 0, 255], i);
+    } else {
+      const g = 255 - (255 - (x.data[i] + x.data[i + 1] + x.data[i + 2]) / 3) / 4;
+      diff.data.set([g, g, g, 255], i);
+    }
+  }
+  let png = null;
+  if (changed) {
+    const c = new OffscreenCanvas(x.width, x.height);
+    c.getContext('2d').putImageData(diff, 0, 0);
+    const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    png = btoa(s);
+  }
+  bands.sort((p, q) => q.n - p.n);
+  return { size: null, changed, total: x.width * x.height, diff: png, bands: bands.slice(0, 8) };
+}

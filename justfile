@@ -2,7 +2,7 @@
 
 default: check
 
-check: fmt vet test tokens prose axe
+check: fmt vet test tokens prose axe shots
 
 # gofmt lists unformatted files; any output fails.
 fmt:
@@ -34,3 +34,15 @@ axe:
 screens dir="reports/cloud/U2":
     @[ -d node_modules/playwright ] || npm ci --no-audit --no-fund
     node catalogue/screens.mjs {{dir}}
+
+# Full-page screenshots of the catalogue in the same four views, compared with catalogue/baseline/. A token or
+# layout change fails here until the baselines are refreshed with `just shots-update` and reviewed in the diff.
+shots:
+    @[ -d node_modules/playwright ] || npm ci --no-audit --no-fund
+    @if [ -n "${CI:-}" ]; then npx playwright install chromium; fi
+    node catalogue/shots.mjs
+
+# Rewrite catalogue/baseline/ from the current catalogue. Commit the new images with the change that moved them.
+shots-update:
+    @[ -d node_modules/playwright ] || npm ci --no-audit --no-fund
+    node catalogue/shots.mjs --update
