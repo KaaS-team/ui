@@ -70,6 +70,9 @@ try {
         if (r.diff) writeFileSync(join(out, `${v.name}-diff.png`), Buffer.from(r.diff, 'base64'));
         const why = r.size || `${r.changed} of ${r.total} pixels changed (${(ratio * 100).toFixed(3)}%)`;
         console.error(`${v.name}: differs from ${base}: ${why}; actual and diff in ${out}`);
+        for (const b of r.bands ?? []) {
+          console.error(`  y ${b.y0}-${b.y1}, x ${b.x0}-${b.x1}: ${b.n} pixel(s)`);
+        }
       } else {
         console.log(`${v.name}: matches ${base} (${r.changed} pixel(s) changed, within tolerance)`);
       }
@@ -115,7 +118,12 @@ async function compare({ a, b, channel }) {
   }
   const diff = new ImageData(x.width, x.height);
   let changed = 0;
+  // Changed rows grouped into bands (a gap of 8 clean rows ends one), so a failure says where to look.
+  const bands = [];
+  let band = null;
   for (let i = 0; i < x.data.length; i += 4) {
+    const px = (i / 4) % x.width;
+    const py = Math.floor(i / 4 / x.width);
     const d = Math.max(
       Math.abs(x.data[i] - y.data[i]),
       Math.abs(x.data[i + 1] - y.data[i + 1]),
@@ -123,6 +131,11 @@ async function compare({ a, b, channel }) {
     );
     if (d > channel) {
       changed++;
+      if (!band || py - band.y1 > 8) bands.push((band = { y0: py, y1: py, x0: px, x1: px, n: 0 }));
+      band.y1 = py;
+      band.x0 = Math.min(band.x0, px);
+      band.x1 = Math.max(band.x1, px);
+      band.n++;
       diff.data.set([255, 0, 0, 255], i);
     } else {
       const g = 255 - (255 - (x.data[i] + x.data[i + 1] + x.data[i + 2]) / 3) / 4;
@@ -138,5 +151,6 @@ async function compare({ a, b, channel }) {
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     png = btoa(s);
   }
-  return { size: null, changed, total: x.width * x.height, diff: png };
+  bands.sort((p, q) => q.n - p.n);
+  return { size: null, changed, total: x.width * x.height, diff: png, bands: bands.slice(0, 8) };
 }
