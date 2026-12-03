@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
-// catalogue/shots.mjs pins the fonts so line breaks match the baselines. It once named the installed DejaVu
-// families, so on a machine without them (macOS) Chromium fell back to another font, every view changed height
-// and `just shots` failed with no change to the catalogue. The pinned faces now come from catalogue/fonts/.
+// catalogue/shots.mjs pins the fonts so line breaks match the baselines. It once took the installed DejaVu families,
+// so on a machine without them (macOS) Chromium fell back to another font, every view changed height and
+// `just shots` failed with no change to the catalogue. The pinned faces now come from catalogue/fonts/: on Linux
+// through a fontconfig file that adds that folder and rejects installed DejaVu files, elsewhere as web fonts.
 const shots = readFileSync('catalogue/shots.mjs', 'utf8');
 const style = shots.match(/const SHOT_STYLE = `([^`]*)`/)?.[1];
 const fonts = [...shots.matchAll(/\{ family: '([^']+)', weight: '(\d+)', file: '([^']+)' \}/g)].map((m) => ({
@@ -27,13 +28,18 @@ test('the shot style pins each font token to a family loaded from catalogue/font
   const pinned = [...style.matchAll(/--ui-font-(sans|mono):\s*'([^']+)'/g)].map((m) => m[2]);
   assert.equal(pinned.length, 2, 'SHOT_STYLE does not pin --ui-font-sans and --ui-font-mono');
   for (const family of pinned) {
-    assert.ok(!/dejavu/i.test(family), `${family} is an installed family name, so a machine without it falls back`);
     assert.deepEqual(
       fonts.filter((f) => f.family === family).map((f) => f.weight),
       ['400', '700'],
-      `${family} is not loaded from a regular and a bold file`,
+      `${family} is not loaded from a regular and a bold file in catalogue/fonts/`,
     );
   }
+  // Linux: Chromium reads the fontconfig file shots.mjs writes, which adds catalogue/fonts/ and rejects the rest.
+  assert.match(shots, /FONTCONFIG_FILE: fontconfig\(/, 'Chromium is not launched with the bundled fontconfig file');
+  assert.match(shots, /<dir>\$\{xml\(FONT_DIR\)\}<\/dir>/, 'the fontconfig file does not add catalogue/fonts/');
+  assert.match(shots, /<rejectfont><glob>\*\/DejaVuSans\*<\/glob><\/rejectfont>/, 'installed DejaVu files are not rejected');
+  // Elsewhere: each face is added as a web font, and a face that fails to load fails the view.
+  assert.match(shots, /await page\.evaluate\(loadFonts, FONTS\)/, 'the web font fallback is not loaded');
 });
 
 test('every pinned face is the unmodified DejaVu 2.37 file, with its licence beside it', () => {

@@ -38,7 +38,7 @@ outside CI until it is set.
 | `test/colours.test.mjs` | a raw hex, rgb or hsl colour sits outside tokens.css and `colour-allow.txt`, or an allow entry is stale |
 | `test/contrast.test.mjs` | a colour or status token is not `#rrggbb`, or a text, border or marker pair falls below AA in either theme |
 | `test/layers.test.mjs` | a layer sets a font size or family without a token, or `css/demo.html` has an inline style or an undefined `ui-*` class |
-| `test/fonts.test.mjs` | `catalogue/shots.mjs` pins a font by an installed family name, or a face in `catalogue/fonts/` is missing, altered or without its licence |
+| `test/fonts.test.mjs` | `catalogue/shots.mjs` stops taking its pinned fonts from `catalogue/fonts/`, or a face in `catalogue/fonts/` is missing, altered or without its licence |
 | `test/docs.test.mjs` | the README Checks table, the `just check` row above or the Tests table here misses a gate step or a test file |
 | `partials_test.go` | a partial fails to render its sample, renders unbalanced HTML, or its file and `ui.Names` disagree; a status lacks its tokens; `/_ui/` does not serve CSS |
 | `states_test.go` | a partial loses a state it promises: a log region, a busy or failed table, an alert, an approval POST, a field error |
