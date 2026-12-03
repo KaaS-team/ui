@@ -2,7 +2,7 @@
 
 default: check
 
-check: fmt vet test tokens prose axe shots
+check: fmt vet test tokens prose audit axe shots
 
 # gofmt lists unformatted files; any output fails.
 fmt:
@@ -23,7 +23,15 @@ tokens:
 prose:
     git ls-files --cached --others --exclude-standard '*.md' | grep -v '^scripts/kaas/' | xargs python3 scripts/kaas/check-prose.py
 
-# axe-core on /_ui/catalogue (every partial in every state), light and dark, 1280 and 390 wide. Zero violations.
+# The kit's impact-map audit: .agents/repo.json claims every tracked file, and the hook and CI match the kit.
+# The vendored script needs Python 3.12 or newer, so this picks the first python3 that is.
+audit:
+    @py=""; for p in python3 python3.14 python3.13 python3.12; do if $p -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then py=$p; break; fi; done; \
+    if [ -z "$py" ]; then echo "audit: needs Python 3.12 or newer"; exit 1; fi; \
+    $py scripts/kaas/check-affected.py --audit
+
+# axe-core on /_ui/catalogue (every partial in every state), light and dark, 1280 and 390 wide. Zero violations,
+# and no view scrolls sideways.
 # Installs the pinned dev dependencies on first run; on CI it also fetches the Chromium build Playwright pins.
 axe:
     @[ -d node_modules/axe-core ] || npm ci --no-audit --no-fund

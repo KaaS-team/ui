@@ -10,7 +10,7 @@
     ".go": "gofmt -w"
   },
   "impact": {
-    "$comment": "Go embeds css/ and templates/, so a CSS or template change reaches the Go tests too. The colour scan reads .go, .tmpl and .css files. The kit expands make and npm gates only, so `just check` sits in fullOnly; its five recipes are each covered by a check below.",
+    "$comment": "Go embeds css/, templates/ and two catalogue files, so a CSS or template change reaches the Go tests too. The colour scan reads .go, .tmpl and .css files. axe and shots load the catalogue in Chromium, so anything the page is built from reaches them. The kit expands make and npm gates only, so `just check` sits in fullOnly; each of its recipes is covered by a check below (`just audit` checks this map and so runs only with the full gate).",
     "base": "origin/main",
     "full": [
       "justfile",
@@ -21,7 +21,7 @@
     "ignore": [
       "LICENSE",
       ".gitignore",
-      "package.json",
+      "reports/**",
       "scripts/kaas/check-quality.py",
       "scripts/kaas/check-security.py",
       "scripts/kaas/semgrep.yml"
@@ -31,9 +31,14 @@
         "name": "go",
         "when": [
           "*.go",
+          "cmd/**",
+          "term/**",
           "templates/**",
           "css/**",
-          "tokens.json"
+          "tokens.json",
+          "package.json",
+          "catalogue/catalogue.css",
+          "catalogue/page.tmpl"
         ],
         "run": "just fmt vet test",
         "covers": [
@@ -50,7 +55,12 @@
           "test/**",
           "colour-allow.txt",
           "templates/**",
-          "*.go"
+          "*.go",
+          "cmd/**",
+          "term/**",
+          "catalogue/**",
+          "README.md",
+          "AGENTS.md"
         ],
         "run": "just tokens",
         "covers": [
@@ -68,6 +78,23 @@
         "run": "just prose",
         "covers": [
           "prose"
+        ]
+      },
+      {
+        "name": "browser",
+        "when": [
+          "*.go",
+          "cmd/**",
+          "templates/**",
+          "css/**",
+          "catalogue/**",
+          "package.json",
+          "package-lock.json"
+        ],
+        "run": "just axe shots",
+        "covers": [
+          "axe",
+          "shots"
         ]
       }
     ],
