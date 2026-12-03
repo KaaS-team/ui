@@ -15,10 +15,12 @@ import { chromium } from 'playwright';
 import { serve, views } from './serve.mjs';
 
 const BASELINE = 'catalogue/baseline';
-// A pixel counts as changed when one channel moves by more than CHANNEL (of 255).
+// A pixel counts as changed when one channel moves by more than CHANNEL (of 255) from the baseline pixel at the
+// same place and from each of its eight neighbours. Browser builds place an edge a sub-pixel apart, which moves it
+// by one pixel at most; a colour change moves every pixel inside a shape, and a layout change moves edges further.
 const CHANNEL = 2;
-// A view fails when more than RATIO of its pixels changed, which leaves room for glyph rasterising to differ a
-// little between machines. Moving one colour token by 8 steps per channel changes about 0.15% of a view.
+// A view fails when more than RATIO of its pixels changed. Moving one colour token by 8 steps per channel changes
+// about 0.13% of a view; the cloud image and the CI runner differ by a few hundred pixels at most.
 const RATIO = 0.0002;
 const SHOT_STYLE = `:root {
   --ui-font-sans: 'DejaVu Sans', sans-serif !important;
@@ -116,6 +118,26 @@ async function compare({ a, b, channel }) {
   if (x.width !== y.width || x.height !== y.height) {
     return { size: `size ${y.width}x${y.height}, baseline ${x.width}x${x.height}`, changed: 0, total: 0 };
   }
+  // True when the shot's pixel at i is within `channel` of the baseline pixel there or of one beside it.
+  const near = (i, px, py) => {
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = py + dy;
+      if (ny < 0 || ny >= x.height) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = px + dx;
+        if (nx < 0 || nx >= x.width) continue;
+        const j = (ny * x.width + nx) * 4;
+        if (
+          Math.abs(x.data[j] - y.data[i]) <= channel &&
+          Math.abs(x.data[j + 1] - y.data[i + 1]) <= channel &&
+          Math.abs(x.data[j + 2] - y.data[i + 2]) <= channel
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   const diff = new ImageData(x.width, x.height);
   let changed = 0;
   // Changed rows grouped into bands (a gap of 8 clean rows ends one), so a failure says where to look.
@@ -124,12 +146,7 @@ async function compare({ a, b, channel }) {
   for (let i = 0; i < x.data.length; i += 4) {
     const px = (i / 4) % x.width;
     const py = Math.floor(i / 4 / x.width);
-    const d = Math.max(
-      Math.abs(x.data[i] - y.data[i]),
-      Math.abs(x.data[i + 1] - y.data[i + 1]),
-      Math.abs(x.data[i + 2] - y.data[i + 2]),
-    );
-    if (d > channel) {
+    if (!near(i, px, py)) {
       changed++;
       if (!band || py - band.y1 > 8) bands.push((band = { y0: py, y1: py, x0: px, x1: px, n: 0 }));
       band.y1 = py;
