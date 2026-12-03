@@ -78,8 +78,6 @@ style := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor(term.Default.Text
 fg, bg := term.Default.Status(ui.StatusFail)
 ```
 
-The repo is private, so a consumer's build needs `GOPRIVATE=github.com/KaaS-team/*` and a token that can read this repo.
-
 ## Using it from the browser (qa)
 
 The QA dashboard takes the CSS only. Depend on the package from this repo and import the stylesheet once:
