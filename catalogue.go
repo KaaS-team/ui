@@ -13,7 +13,10 @@ import (
 // CataloguePath is where Catalogue serves its page. Its stylesheet sits under CataloguePath + "/".
 const CataloguePath = Prefix + "catalogue"
 
-//go:embed catalogue
+// Only the files the handler serves: catalogue/ also holds the gate's node scripts and baseline screenshots,
+// which would otherwise ship inside every binary that imports this module.
+//
+//go:embed catalogue/catalogue.css catalogue/page.tmpl
 var catalogueFiles embed.FS
 
 // Catalogue serves one page that renders every partial in every state it has (empty, loading, error,
