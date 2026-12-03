@@ -5,12 +5,19 @@
 // Glyphs rasterise differently from machine to machine, enough to change a few percent of a view, so the shot
 // leaves them out: text is drawn transparent and each run of text is underlined by a thick bar in its own colour.
 // Layout, backgrounds, borders and every colour token, text colours included, still land in the image.
-// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono, which ship on the CI runner and the cloud image, so
-// line breaks and text widths match: Geist and Inter are installed on some machines and not others.
+// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono from catalogue/fonts/ (DejaVu 2.37, see the LICENSE there)
+// rather than from the machine, so line breaks and text widths match: Geist and Inter are installed on some machines
+// and not others, and macOS has no DejaVu. On Linux, Chromium gets them through a fontconfig file that scans
+// catalogue/fonts/ alone, so they take the same path, and the same hinting rules, as the installed fonts the
+// baselines were made with. Loaded as web fonts, they were hinted on the CI runner where the installed
+// ones were not, which moved line breaks. Elsewhere they load as web fonts, and a face that fails to load fails the
+// view.
 // The decode and compare run in the browser canvas, so the check needs no image library.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { serve, sideways, views } from './serve.mjs';
 
@@ -22,6 +29,16 @@ const CHANNEL = 2;
 // A view fails when more than RATIO of its pixels changed. Moving one colour token by 8 steps per channel changes
 // about 0.13% of a view; the cloud image and the CI runner differ by a few hundred pixels at most.
 const RATIO = 0.0002;
+// The pinned faces. The catalogue uses weights 400 to 700 and no italics; 500 resolves to the regular face and 600
+// to the bold one.
+const FONT_DIR = fileURLToPath(new URL('fonts/', import.meta.url));
+const FONTS = [
+  { family: 'DejaVu Sans', weight: '400', file: 'DejaVuSans.ttf' },
+  { family: 'DejaVu Sans', weight: '700', file: 'DejaVuSans-Bold.ttf' },
+  { family: 'DejaVu Sans Mono', weight: '400', file: 'DejaVuSansMono.ttf' },
+  { family: 'DejaVu Sans Mono', weight: '700', file: 'DejaVuSansMono-Bold.ttf' },
+].map((f) => ({ ...f, data: readFileSync(join(FONT_DIR, f.file)).toString('base64') }));
+const FONTCONFIG = process.platform === 'linux';
 const SHOT_STYLE = `:root {
   --ui-font-sans: 'DejaVu Sans', sans-serif !important;
   --ui-font-mono: 'DejaVu Sans Mono', monospace !important;
@@ -39,15 +56,23 @@ const SHOT_STYLE = `:root {
 const update = process.argv.includes('--update');
 if (update) mkdirSync(BASELINE, { recursive: true });
 const out = mkdtempSync(join(tmpdir(), 'ui-shots-'));
+const fonts = FONTCONFIG ? fontconfig(out) : null;
 const server = serve();
 let failed = 0;
 try {
   const url = await server.url;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(fonts ? { env: { ...process.env, FONTCONFIG_FILE: fonts } } : {});
   for (const v of views) {
     const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, colorScheme: v.colorScheme });
     await page.goto(url, { waitUntil: 'load' });
     await page.evaluate(barColours);
+    const unloaded = FONTCONFIG ? [] : await page.evaluate(loadFonts, FONTS);
+    if (unloaded.length) {
+      failed++;
+      console.error(`${v.name}: pinned font(s) did not load from catalogue/fonts/: ${unloaded.join(', ')}`);
+      await page.close();
+      continue;
+    }
     await page.addStyleTag({ content: SHOT_STYLE });
     await page.evaluate(() => document.fonts.ready);
     // Checked in the pinned fonts too: DejaVu is wider than the product fonts, so it finds a label that barely fits.
@@ -96,6 +121,61 @@ try {
   server.stop();
 }
 process.exit(failed ? 1 : 0);
+
+// Writes a fontconfig file into dir and returns its path. It keeps the machine's rules (/etc/fonts/conf.d, where
+// hinting and the per-family DejaVu settings live) but scans catalogue/fonts/ alone, so no installed font can stand
+// in for a pinned one. Then it asks fc-match which file each pinned face resolves to, and exits when one is not the
+// bundled file, so a machine whose fontconfig ignores the folder says so instead of failing every view on its height.
+function fontconfig(dir) {
+  const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const conf = join(dir, 'fonts.conf');
+  writeFileSync(
+    conf,
+    `<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>${xml(FONT_DIR)}</dir>
+  <cachedir>${xml(join(dir, 'fontconfig'))}</cachedir>
+  <include ignore_missing="yes">/etc/fonts/conf.d</include>
+</fontconfig>
+`,
+  );
+  for (const f of FONTS) {
+    const want = join(FONT_DIR, f.file);
+    let got;
+    try {
+      const q = `${f.family}:weight=${f.weight === '700' ? 200 : 80}`;
+      got = execFileSync('fc-match', ['-f', '%{file}', q], { env: { ...process.env, FONTCONFIG_FILE: conf }, encoding: 'utf8' });
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        console.log('fontconfig: no fc-match, so the bundled fonts are not checked before the shots');
+        break;
+      }
+      throw e;
+    }
+    if (got !== want) {
+      console.error(`fontconfig: ${f.family} ${f.weight} resolves to ${got || 'nothing'}, not ${want}; config ${conf}`);
+      process.exit(1);
+    }
+  }
+  return conf;
+}
+
+// Runs in the page: adds each pinned face to document.fonts from its bytes and resolves to the files that failed.
+async function loadFonts(fonts) {
+  const failed = [];
+  for (const f of fonts) {
+    const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+    const face = new FontFace(f.family, bytes, { weight: f.weight, style: 'normal' });
+    try {
+      await face.load();
+      document.fonts.add(face);
+    } catch {
+      failed.push(f.file);
+    }
+  }
+  return failed;
+}
 
 // Runs in the page before SHOT_STYLE: pins each element's bar to its own text colour. The bar cannot use
 // currentColor, which resolves to the transparent text fill. Pseudo-elements and placeholders get a rule each.
