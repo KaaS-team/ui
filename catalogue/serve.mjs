@@ -28,3 +28,24 @@ export const views = [
   { name: 'light-390', width: 390, height: 844, colorScheme: 'light' },
   { name: 'dark-390', width: 390, height: 844, colorScheme: 'dark' },
 ];
+
+// Resolves to null when the page fits its viewport, else to why not: the page width and the elements that reach
+// past the right edge outside any container that scrolls on its own. A phone must never scroll the page sideways.
+// axe.mjs runs it in the product fonts and shots.mjs in the pinned ones, since a wider font can tip a view over.
+export function sideways(page) {
+  return page.evaluate(() => {
+    const root = document.documentElement;
+    if (root.scrollWidth <= root.clientWidth) return null;
+    const scrolls = (el) => {
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (getComputedStyle(a).overflowX !== 'visible') return true;
+      }
+      return false;
+    };
+    const wide = [...document.body.querySelectorAll('*')]
+      .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 0.5 && !scrolls(el))
+      .slice(0, 5)
+      .map((el) => `${el.tagName.toLowerCase()}${el.className ? `.${[...el.classList].join('.')}` : ''} "${el.textContent.trim().slice(0, 40)}"`);
+    return `page is ${root.scrollWidth}px wide in a ${root.clientWidth}px viewport, so it scrolls sideways: ${wide.join(', ') || 'no single element found'}`;
+  });
+}

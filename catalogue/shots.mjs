@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { serve, views } from './serve.mjs';
+import { serve, sideways, views } from './serve.mjs';
 
 const BASELINE = 'catalogue/baseline';
 // A pixel counts as changed when one channel moves by more than CHANNEL (of 255) from the baseline pixel at the
@@ -50,6 +50,16 @@ try {
     await page.evaluate(barColours);
     await page.addStyleTag({ content: SHOT_STYLE });
     await page.evaluate(() => document.fonts.ready);
+    // Checked in the pinned fonts too: DejaVu is wider than the product fonts, so it finds a label that barely fits.
+    const wide = await sideways(page);
+    if (wide) {
+      failed++;
+      console.error(`${v.name}: ${wide}`);
+      if (update) {
+        await page.close();
+        continue;
+      }
+    }
     const shot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
     const base = join(BASELINE, `${v.name}.png`);
     if (update) {
