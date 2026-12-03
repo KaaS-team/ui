@@ -2,8 +2,11 @@
 // 1280 and 390) is shot full page and compared pixel by pixel with catalogue/baseline/<view>.png. A token change
 // shows up as changed pixels, so it fails here until the baselines are refreshed with `just shots-update`.
 //
-// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono for the shot: Geist and Inter are installed on some machines
-// and not others, and a font fallback would move every line. DejaVu ships on the CI runner and the cloud image.
+// Glyphs rasterise differently from machine to machine, enough to change a few percent of a view, so the shot
+// leaves them out: text is drawn transparent and each run of text is underlined by a thick bar in its own colour.
+// Layout, backgrounds, borders and every colour token, text colours included, still land in the image.
+// Fonts are pinned to DejaVu Sans and DejaVu Sans Mono, which ship on the CI runner and the cloud image, so
+// line breaks and text widths match: Geist and Inter are installed on some machines and not others.
 // The decode and compare run in the browser canvas, so the check needs no image library.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,9 +20,18 @@ const CHANNEL = 2;
 // A view fails when more than RATIO of its pixels changed, which leaves room for glyph rasterising to differ a
 // little between machines. Moving one colour token by 8 steps per channel changes about 0.15% of a view.
 const RATIO = 0.0002;
-const PIN_FONTS = `:root {
+const SHOT_STYLE = `:root {
   --ui-font-sans: 'DejaVu Sans', sans-serif !important;
   --ui-font-mono: 'DejaVu Sans Mono', monospace !important;
+}
+*, *::before, *::after, ::placeholder {
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  text-decoration-line: underline !important;
+  text-decoration-style: solid !important;
+  text-decoration-thickness: 6px !important;
+  text-underline-offset: -8px !important;
+  text-decoration-skip-ink: none !important;
 }`;
 
 const update = process.argv.includes('--update');
@@ -33,7 +45,8 @@ try {
   for (const v of views) {
     const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, colorScheme: v.colorScheme });
     await page.goto(url, { waitUntil: 'load' });
-    await page.addStyleTag({ content: PIN_FONTS });
+    await page.evaluate(barColours);
+    await page.addStyleTag({ content: SHOT_STYLE });
     await page.evaluate(() => document.fonts.ready);
     const shot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
     const base = join(BASELINE, `${v.name}.png`);
@@ -68,6 +81,24 @@ try {
   server.stop();
 }
 process.exit(failed ? 1 : 0);
+
+// Runs in the page before SHOT_STYLE: pins each element's bar to its own text colour. The bar cannot use
+// currentColor, which resolves to the transparent text fill. Pseudo-elements and placeholders get a rule each.
+function barColours() {
+  const rules = [];
+  document.querySelectorAll('*').forEach((el, i) => {
+    el.style.setProperty('text-decoration-color', getComputedStyle(el).color, 'important');
+    for (const pseudo of ['::before', '::after', '::placeholder', '::marker']) {
+      const cs = getComputedStyle(el, pseudo);
+      if (pseudo !== '::placeholder' && pseudo !== '::marker' && cs.content === 'none') continue;
+      el.dataset.shot = i;
+      rules.push(`[data-shot="${i}"]${pseudo} { text-decoration-color: ${cs.color} !important; }`);
+    }
+  });
+  const style = document.createElement('style');
+  style.textContent = rules.join('\n');
+  document.head.append(style);
+}
 
 // Runs in the page: decodes both PNGs, counts changed pixels, and paints them red over a faded copy of the baseline.
 async function compare({ a, b, channel }) {

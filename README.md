@@ -101,7 +101,7 @@ The QA dashboard takes the CSS only. Depend on the package from this repo and im
 | `axe` | axe-core finds no violation on the catalogue, light and dark, 1280 and 390 wide |
 | `shots` | full-page screenshots of the catalogue in the same views match `catalogue/baseline/` |
 
-The screenshot step pins fonts to DejaVu so the images match on any machine that has it. A change that moves pixels fails `shots` until the baselines are rewritten with `just shots-update`. Commit the new images with the change that moved them, so the review shows both. When it fails it prints a folder holding the actual image and a diff with changed pixels in red.
+Glyphs rasterise differently from machine to machine, so the screenshot step draws text transparent and marks each run of text with a solid bar in its own colour. Fonts are pinned to DejaVu so line breaks match. Layout and every colour token, text colours included, still land in the images. A change that moves pixels fails `shots` until the baselines are rewritten with `just shots-update`. Commit the new images with the change that moved them, so the review shows both. When it fails it prints a folder holding the actual image and a diff with changed pixels in red.
 
 ## Licence
 
